@@ -313,7 +313,6 @@ class FlightPlan(models.Model):
     }
 
     def _alternate_icao(self, role: str) -> str:
-
         warnings.warn(
             "Flat alternate fields on FlightPlan are deprecated; use flight_plan.alternates.",
             DeprecationWarning,
