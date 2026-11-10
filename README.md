@@ -1,6 +1,6 @@
 # django-icao-flightplan
 
-Reusable Django application for storing and validating ICAO flight plans, including operational extensions (fuel, weight and balance, crew, monitoring) and structured route waypoints.
+Reusable Django application for storing and validating ICAO flight plans. ICAO filing items live on dedicated `IcaoItemModel` subclasses; operational data uses related one-to-one and child models (fuel, crew, alternates, revisions, and more).
 
 ## Installation
 
@@ -29,11 +29,27 @@ Run migrations:
 python manage.py migrate django_flightplan
 ```
 
-## Custom user models
+Upgrading from the monolithic `FlightPlan` table: apply `0002`–`0004` in order. `0003_migrate_data` copies legacy columns into related models before `0004` drops them.
 
-`created_by` and `updated_by` use `settings.AUTH_USER_MODEL`. No change is required when using Django’s default user model.
+## Architecture
 
-## Quick start
+`FlightPlan` holds workflow identity (status, dates, audit) and denormalized `departure_airport` / `destination_airport` for fast admin lists. ICAO Doc 4444 items are modelled explicitly:
+
+| Model | ICAO item |
+|-------|-----------|
+| `FlightAircraftIdentification` | 7 |
+| `FlightRulesAndType` | 8 |
+| `FlightAircraftTypeAndWake` | 9 |
+| `FlightRadioEquipment` | 10 |
+| `FlightDepartureFiling` | 13 |
+| `FlightFiledRoute` | 15 |
+| `FlightDestinationFiling` | 16 |
+| `FlightOtherInformation` | 18 |
+| `FlightSupplementaryInformation` | 19 |
+
+Operational models include `FlightCrewAssignment`, `FlightFuel`, `FlightWeightBalance`, `FlightPerformance`, `FlightWeather`, `FlightNOTAM`, `FlightATC`, plus child rows: `FlightAlternate`, `FlightWaypoint`, `FlightPermit`, `FlightDocument`, `FlightApproval`, `FlightEvent`, and `FlightPlanRevision`.
+
+## Quick start (canonical API)
 
 ```python
 from django.utils import timezone
@@ -43,32 +59,41 @@ from django_flightplan.services import create_draft, transition_status
 
 flight = create_draft(
     flight_date="2026-11-15",
-    aircraft_identification="DLH123",
-    flight_rules="I",
-    flight_type="S",
-    aircraft_type="A320",
-    wake_turbulence_category="M",
-    departure_airport="EDDF",
-    eobt=timezone.now(),
-    cruising_speed="N0450",
-    cruising_level="F350",
-    route="EDDF DCT NAPSA UL603 ...",
-    destination_airport="EDDH",
-    total_eet="0100",
+    departure_filing={
+        "departure_airport": "EDDF",
+        "eobt": timezone.now(),
+    },
+    filed_route={
+        "cruising_speed": "N0450",
+        "cruising_level": "F350",
+        "route": "EDDF DCT NAPSA UL603 ...",
+    },
+    destination_filing={
+        "destination_airport": "EDDH",
+        "total_eet": "0100",
+    },
+    aircraft_identification_filing={"aircraft_identification": "DLH123"},
+    rules_and_type_filing={"flight_rules": "I", "flight_type": "S"},
+    aircraft_type_and_wake_filing={
+        "aircraft_type": "A320",
+        "wake_turbulence_category": "M",
+    },
 )
 
-flight.equipment_com_nav = "SDFGRY"
-flight.equipment_sur = "LB1"
+flight.radio_equipment_filing.equipment_com_nav = "SDFGRY"
+flight.radio_equipment_filing.equipment_sur = "LB1"
 flight.save()
 
 transition_status(flight, FlightPlan.Status.READY)
 ```
 
-Draft plans skip filing-required fields in `clean()`. Non-draft statuses enforce ICAO filing requirements.
+### Deprecated flat access
+
+Flat field names on `FlightPlan` (for example `flight.aircraft_identification`) still work temporarily and emit `DeprecationWarning`. New code should use related models (for example `flight.aircraft_identification_filing.aircraft_identification`). `create_draft()` still accepts flat kwargs with a deprecation warning for compatibility.
 
 ## Validation
 
-By default, `FlightPlan.save()` calls `full_clean()` when `FLIGHTPLAN_VALIDATE_ON_SAVE` is `True` (the default).
+By default, `FlightPlan.save()` calls `full_clean()` when `FLIGHTPLAN_VALIDATE_ON_SAVE` is `True` (the default). Child models run their own `clean()` methods; the parent aggregates errors using flat field names where deprecated accessors exist.
 
 `QuerySet.update()`, `bulk_create()`, and raw SQL bypass model validation. Use `django_flightplan.services.validate_flight_plan()` and `transition_status()` for controlled status changes in application code.
 
@@ -78,6 +103,12 @@ By default, `FlightPlan.save()` calls `full_clean()` when `FLIGHTPLAN_VALIDATE_O
 |---------|---------|-------------|
 | `FLIGHTPLAN_VALIDATE_ON_SAVE` | `True` | Run `full_clean()` on every `FlightPlan.save()`. |
 | `FLIGHTPLAN_NUMBER_PREFIX` | `"FP"` | Prefix for auto-generated `flight_plan_number` values. |
+| `FLIGHTPLAN_AUTO_CREATE_CHILDREN` | `True` | Create missing one-to-one child rows after save. |
+| `FLIGHTPLAN_RECORD_REVISIONS` | `True` | Store a `FlightPlanRevision` snapshot when `version` increases. |
+
+## Custom user models
+
+`created_by` and `updated_by` use `settings.AUTH_USER_MODEL`. No change is required when using Django’s default user model.
 
 ## Example project
 

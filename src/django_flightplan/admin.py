@@ -1,6 +1,32 @@
 from django.contrib import admin
 
-from django_flightplan.models import FlightPlan, FlightWaypoint
+from django_flightplan.models import (
+    FlightAircraftIdentification,
+    FlightAircraftTypeAndWake,
+    FlightATC,
+    FlightCrewAssignment,
+    FlightDepartureFiling,
+    FlightDestinationFiling,
+    FlightFiledRoute,
+    FlightFuel,
+    FlightOtherInformation,
+    FlightPerformance,
+    FlightPlan,
+    FlightRadioEquipment,
+    FlightRulesAndType,
+    FlightSupplementaryInformation,
+    FlightWaypoint,
+    FlightWeightBalance,
+)
+from django_flightplan.models.operational.children import (
+    FlightAlternate,
+    FlightApproval,
+    FlightDocument,
+    FlightEvent,
+    FlightPermit,
+)
+from django_flightplan.models.operational.notam import FlightNOTAM
+from django_flightplan.models.operational.weather import FlightWeather
 
 
 class FlightWaypointInline(admin.TabularInline):
@@ -9,28 +35,157 @@ class FlightWaypointInline(admin.TabularInline):
     ordering = ("sequence",)
 
 
+class FlightAlternateInline(admin.TabularInline):
+    model = FlightAlternate
+    extra = 0
+
+
+class FlightEventInline(admin.TabularInline):
+    model = FlightEvent
+    extra = 0
+
+
+class FlightPermitInline(admin.TabularInline):
+    model = FlightPermit
+    extra = 0
+
+
+class FlightDocumentInline(admin.TabularInline):
+    model = FlightDocument
+    extra = 0
+
+
+class FlightApprovalInline(admin.TabularInline):
+    model = FlightApproval
+    extra = 0
+
+
+class OneToOneInline(admin.StackedInline):
+    can_delete = False
+    extra = 0
+    max_num = 1
+    min_num = 0
+
+
+class FlightAircraftIdentificationInline(OneToOneInline):
+    model = FlightAircraftIdentification
+    verbose_name = "ICAO Item 7 — Aircraft identification"
+
+
+class FlightRulesAndTypeInline(OneToOneInline):
+    model = FlightRulesAndType
+    verbose_name = "ICAO Item 8 — Flight rules and type"
+
+
+class FlightAircraftTypeAndWakeInline(OneToOneInline):
+    model = FlightAircraftTypeAndWake
+    verbose_name = "ICAO Item 9 — Aircraft type and wake"
+
+
+class FlightRadioEquipmentInline(OneToOneInline):
+    model = FlightRadioEquipment
+    verbose_name = "ICAO Item 10 — Equipment"
+
+
+class FlightDepartureFilingInline(OneToOneInline):
+    model = FlightDepartureFiling
+    verbose_name = "ICAO Item 13 — Departure"
+
+
+class FlightFiledRouteInline(OneToOneInline):
+    model = FlightFiledRoute
+    verbose_name = "ICAO Item 15 — Route"
+
+
+class FlightDestinationFilingInline(OneToOneInline):
+    model = FlightDestinationFiling
+    verbose_name = "ICAO Item 16 — Destination"
+
+
+class FlightOtherInformationInline(OneToOneInline):
+    model = FlightOtherInformation
+    verbose_name = "ICAO Item 18 — Other information"
+
+
+class FlightSupplementaryInformationInline(OneToOneInline):
+    model = FlightSupplementaryInformation
+    verbose_name = "ICAO Item 19 — Supplementary information"
+
+
+class FlightCrewAssignmentInline(OneToOneInline):
+    model = FlightCrewAssignment
+
+
+class FlightFuelInline(OneToOneInline):
+    model = FlightFuel
+
+
+class FlightWeightBalanceInline(OneToOneInline):
+    model = FlightWeightBalance
+
+
+class FlightPerformanceInline(OneToOneInline):
+    model = FlightPerformance
+
+
+class FlightWeatherInline(OneToOneInline):
+    model = FlightWeather
+
+
+class FlightNOTAMInline(OneToOneInline):
+    model = FlightNOTAM
+
+
+class FlightATCInline(OneToOneInline):
+    model = FlightATC
+
+
 @admin.register(FlightPlan)
 class FlightPlanAdmin(admin.ModelAdmin):
-    inlines = [FlightWaypointInline]
+    inlines = [
+        FlightAircraftIdentificationInline,
+        FlightRulesAndTypeInline,
+        FlightAircraftTypeAndWakeInline,
+        FlightRadioEquipmentInline,
+        FlightDepartureFilingInline,
+        FlightFiledRouteInline,
+        FlightDestinationFilingInline,
+        FlightOtherInformationInline,
+        FlightSupplementaryInformationInline,
+        FlightCrewAssignmentInline,
+        FlightFuelInline,
+        FlightWeightBalanceInline,
+        FlightPerformanceInline,
+        FlightWeatherInline,
+        FlightNOTAMInline,
+        FlightATCInline,
+        FlightWaypointInline,
+        FlightAlternateInline,
+        FlightEventInline,
+        FlightPermitInline,
+        FlightDocumentInline,
+        FlightApprovalInline,
+    ]
     readonly_fields = (
         "id",
         "flight_plan_number",
+        "departure_airport",
+        "destination_airport",
         "created_at",
         "updated_at",
         "filed_at",
         "completed_at",
     )
     list_display = (
-        "aircraft_identification",
+        "flight_plan_number",
         "departure_airport",
         "destination_airport",
         "flight_date",
         "status",
     )
-    list_filter = ("status", "flight_rules", "flight_date")
+    list_filter = ("status", "flight_date")
     search_fields = (
         "flight_plan_number",
-        "aircraft_identification",
         "departure_airport",
         "destination_airport",
     )
@@ -47,123 +202,8 @@ class FlightPlanAdmin(admin.ModelAdmin):
                     "flight_number",
                     "operator",
                     "operator_icao_code",
-                ),
-            },
-        ),
-        (
-            "ICAO Item 7 — Aircraft identification",
-            {"fields": ("aircraft_identification",)},
-        ),
-        (
-            "ICAO Item 8 — Flight rules and type",
-            {"fields": ("flight_rules", "flight_type")},
-        ),
-        (
-            "ICAO Item 9 — Number and type of aircraft",
-            {
-                "fields": (
-                    "number_of_aircraft",
-                    "aircraft_type",
-                    "wake_turbulence_category",
-                    "aircraft_category",
-                    "aircraft_registration",
-                    "manufacturer",
-                    "aircraft_model",
-                    "aircraft_serial_number",
-                ),
-            },
-        ),
-        (
-            "ICAO Item 10 — Equipment",
-            {"fields": ("equipment_com_nav", "equipment_sur")},
-        ),
-        (
-            "ICAO Item 13 — Departure",
-            {
-                "fields": (
                     "departure_airport",
-                    "departure_airport_name",
-                    "departure_city",
-                    "departure_country",
-                    "departure_runway",
-                    "departure_sid",
-                    "eobt",
-                    "actual_off_block_time",
-                    "actual_takeoff_time",
-                ),
-            },
-        ),
-        (
-            "ICAO Item 15 — Route",
-            {
-                "fields": (
-                    "cruising_speed",
-                    "cruising_level",
-                    "route",
-                    "departure_transition",
-                    "destination_star",
-                    "destination_transition",
-                    "navigation_method",
-                ),
-            },
-        ),
-        (
-            "ICAO Item 16 — Destination and alternates",
-            {
-                "fields": (
                     "destination_airport",
-                    "destination_airport_name",
-                    "destination_city",
-                    "destination_country",
-                    "destination_runway",
-                    "destination_approach",
-                    "total_eet",
-                    "destination_alternate_1",
-                    "destination_alternate_2",
-                    "takeoff_alternate",
-                ),
-            },
-        ),
-        (
-            "ICAO Item 18 — Other information",
-            {
-                "fields": (
-                    "special_handling",
-                    "pbn",
-                    "navigation_information",
-                    "communication_information",
-                    "surveillance_information",
-                    "date_of_flight",
-                    "selcal",
-                    "aircraft_address",
-                    "operator_remarks",
-                ),
-            },
-        ),
-        (
-            "ICAO Item 19 — Supplementary information",
-            {
-                "fields": (
-                    "fuel_endurance",
-                    "persons_on_board",
-                    "pilot_in_command",
-                    "emergency_radio",
-                    "survival_equipment",
-                    "life_jackets",
-                    "dinghies",
-                    "aircraft_colour_markings",
-                    "emergency_contact",
-                ),
-            },
-        ),
-        (
-            "Flight crew",
-            {
-                "fields": (
-                    "first_officer",
-                    "additional_crew",
-                    "cabin_crew_count",
-                    "crew_information",
                 ),
             },
         ),
@@ -182,81 +222,7 @@ class FlightPlanAdmin(admin.ModelAdmin):
             },
         ),
         (
-            "Fuel planning",
-            {
-                "fields": (
-                    "fuel_unit",
-                    "taxi_fuel",
-                    "trip_fuel",
-                    "contingency_fuel",
-                    "alternate_fuel",
-                    "final_reserve_fuel",
-                    "additional_fuel",
-                    "extra_fuel",
-                    "block_fuel",
-                    "takeoff_fuel",
-                    "planned_landing_fuel",
-                    "actual_landing_fuel",
-                ),
-            },
-        ),
-        (
-            "Weight and balance",
-            {
-                "fields": (
-                    "weight_unit",
-                    "operating_empty_weight",
-                    "payload_weight",
-                    "zero_fuel_weight",
-                    "takeoff_weight",
-                    "landing_weight",
-                    "maximum_takeoff_weight",
-                    "maximum_landing_weight",
-                    "maximum_zero_fuel_weight",
-                    "centre_of_gravity",
-                    "passenger_count",
-                    "cargo_weight",
-                    "baggage_weight",
-                ),
-            },
-        ),
-        (
-            "Performance",
-            {
-                "fields": (
-                    "takeoff_runway",
-                    "landing_runway",
-                    "takeoff_temperature",
-                    "pressure_altitude",
-                    "qnh",
-                    "v1",
-                    "vr",
-                    "v2",
-                    "vref",
-                    "vapp",
-                    "takeoff_performance",
-                    "landing_performance",
-                ),
-            },
-        ),
-        (
-            "Weather, NOTAMs, ATC",
-            {
-                "fields": (
-                    "weather_information",
-                    "notam_information",
-                    "weather_briefing_time",
-                    "atc_clearance_reference",
-                    "atc_clearance_status",
-                    "squawk_code",
-                    "ctot",
-                    "flight_permits",
-                    "regulatory_information",
-                ),
-            },
-        ),
-        (
-            "Safety and monitoring",
+            "Monitoring and safety",
             {
                 "fields": (
                     "risk_assessment",
@@ -265,9 +231,7 @@ class FlightPlanAdmin(admin.ModelAdmin):
                     "technical_status",
                     "actual_route",
                     "actual_fuel_consumption",
-                    "diversion_airport",
                     "diversion_reason",
-                    "flight_events",
                 ),
             },
         ),
@@ -282,8 +246,6 @@ class FlightPlanAdmin(admin.ModelAdmin):
                     "passenger_information",
                     "cargo_information",
                     "additional_information",
-                    "flight_documents",
-                    "approvals",
                     "dispatch_remarks",
                     "post_flight_remarks",
                 ),

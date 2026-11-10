@@ -1,21 +1,17 @@
-import re
+from __future__ import annotations
+
 import uuid
+import warnings
 
 from django.conf import settings
-from django.core.exceptions import ValidationError
-from django.core.validators import MaxValueValidator, MinValueValidator
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import models
 from django.utils import timezone
 
 from django_flightplan.conf import get_setting
-from django_flightplan.validators import (
-    aircraft_type_validator,
-    callsign_validator,
-    flight_level_validator,
-    icao_airport_validator,
-    icao_time_validator,
-    speed_validator,
-)
+from django_flightplan.models.choices import FlightPlanStatus
+from django_flightplan.models.deprecated import attach_deprecated_properties
+from django_flightplan.models.registry import DEPRECATED_FLAT_FIELDS, get_one_to_one_model_classes
 
 
 class FlightPlan(models.Model):
@@ -23,39 +19,7 @@ class FlightPlan(models.Model):
     # IDENTIFICATION
     # --------------------------------------------------------
 
-    class Status(models.TextChoices):
-        DRAFT = "DRAFT", "Draft"
-        READY = "READY", "Ready for Filing"
-        FILED = "FILED", "Filed"
-        ACCEPTED = "ACCEPTED", "Accepted"
-        ACTIVE = "ACTIVE", "Active"
-        COMPLETED = "COMPLETED", "Completed"
-        CANCELLED = "CANCELLED", "Cancelled"
-        REJECTED = "REJECTED", "Rejected"
-
-    class FlightRules(models.TextChoices):
-        IFR = "I", "IFR"
-        VFR = "V", "VFR"
-        YFR = "Y", "IFR followed by VFR"
-        ZFR = "Z", "VFR followed by IFR"
-
-    class FlightType(models.TextChoices):
-        SCHEDULED = "S", "Scheduled Air Service"
-        NON_SCHEDULED = "N", "Non-scheduled Air Transport"
-        GENERAL_AVIATION = "G", "General Aviation"
-        MILITARY = "M", "Military"
-        OTHER = "X", "Other"
-
-    class WakeCategory(models.TextChoices):
-        LIGHT = "L", "Light"
-        MEDIUM = "M", "Medium"
-        HEAVY = "H", "Heavy"
-        SUPER = "J", "Super"
-
-    class AircraftCategory(models.TextChoices):
-        FIXED_WING = "FIXED_WING", "Fixed Wing"
-        HELICOPTER = "HELICOPTER", "Helicopter"
-        OTHER = "OTHER", "Other"
+    Status = FlightPlanStatus
 
     id = models.UUIDField(
         primary_key=True,
@@ -98,365 +62,24 @@ class FlightPlan(models.Model):
         blank=True,
     )
 
-    # --------------------------------------------------------
-    # ICAO ITEM 7 - AIRCRAFT IDENTIFICATION
-    # --------------------------------------------------------
-
-    aircraft_identification = models.CharField(
-        max_length=7,
-        validators=[callsign_validator],
-        help_text="ICAO Item 7. Aircraft identification/callsign.",
-    )
-
-    # --------------------------------------------------------
-    # ICAO ITEM 8 - FLIGHT RULES AND TYPE
-    # --------------------------------------------------------
-
-    flight_rules = models.CharField(
-        max_length=1,
-        choices=FlightRules.choices,
-    )
-
-    flight_type = models.CharField(
-        max_length=1,
-        choices=FlightType.choices,
-    )
-
-    # --------------------------------------------------------
-    # ICAO ITEM 9 - NUMBER AND TYPE OF AIRCRAFT
-    # --------------------------------------------------------
-
-    number_of_aircraft = models.PositiveSmallIntegerField(
-        default=1,
-        validators=[
-            MinValueValidator(1),
-            MaxValueValidator(99),
-        ],
-    )
-
-    aircraft_type = models.CharField(
-        max_length=4,
-        validators=[aircraft_type_validator],
-        help_text="ICAO aircraft type designator.",
-    )
-
-    wake_turbulence_category = models.CharField(
-        max_length=1,
-        choices=WakeCategory.choices,
-    )
-
-    aircraft_category = models.CharField(
-        max_length=15,
-        choices=AircraftCategory.choices,
-        default=AircraftCategory.FIXED_WING,
-    )
-
-    aircraft_registration = models.CharField(
-        max_length=20,
-        blank=True,
-    )
-
-    manufacturer = models.CharField(
-        max_length=100,
-        blank=True,
-    )
-
-    aircraft_model = models.CharField(
-        max_length=100,
-        blank=True,
-    )
-
-    aircraft_serial_number = models.CharField(
-        max_length=50,
-        blank=True,
-    )
-
-    # --------------------------------------------------------
-    # ICAO ITEM 10 - EQUIPMENT
-    # --------------------------------------------------------
-
-    equipment_com_nav = models.CharField(
-        max_length=100,
-        blank=True,
-        help_text="ICAO Item 10a: COM/NAV/approach equipment.",
-    )
-
-    equipment_sur = models.CharField(
-        max_length=100,
-        blank=True,
-        help_text="ICAO Item 10b: Surveillance equipment.",
-    )
-
-    # --------------------------------------------------------
-    # ICAO ITEM 13 - DEPARTURE
-    # --------------------------------------------------------
-
     departure_airport = models.CharField(
         max_length=4,
-        validators=[icao_airport_validator],
-        help_text="Departure aerodrome ICAO code.",
-    )
-
-    departure_airport_name = models.CharField(
-        max_length=150,
         blank=True,
+        default="",
+        db_index=True,
+        help_text="Denormalized from departure filing for listings.",
     )
-
-    departure_city = models.CharField(
-        max_length=100,
-        blank=True,
-    )
-
-    departure_country = models.CharField(
-        max_length=100,
-        blank=True,
-    )
-
-    departure_runway = models.CharField(
-        max_length=10,
-        blank=True,
-    )
-
-    departure_sid = models.CharField(
-        max_length=50,
-        blank=True,
-    )
-
-    eobt = models.DateTimeField(
-        help_text="Estimated off-block time. Store as timezone-aware UTC.",
-    )
-
-    actual_off_block_time = models.DateTimeField(
-        null=True,
-        blank=True,
-    )
-
-    actual_takeoff_time = models.DateTimeField(
-        null=True,
-        blank=True,
-    )
-
-    # --------------------------------------------------------
-    # ICAO ITEM 15 - ROUTE
-    # --------------------------------------------------------
-
-    cruising_speed = models.CharField(
-        max_length=5,
-        validators=[speed_validator],
-        help_text="ICAO format: Nxxxx, Kxxxx or Mxxx.",
-    )
-
-    cruising_level = models.CharField(
-        max_length=5,
-        validators=[flight_level_validator],
-        help_text="ICAO format: Fxxx, Axxx, Sxxxx, Mxxxx or VFR.",
-    )
-
-    route = models.TextField(
-        help_text="ICAO route description.",
-    )
-
-    departure_transition = models.CharField(
-        max_length=50,
-        blank=True,
-    )
-
-    destination_star = models.CharField(
-        max_length=50,
-        blank=True,
-    )
-
-    destination_transition = models.CharField(
-        max_length=50,
-        blank=True,
-    )
-
-    navigation_method = models.CharField(
-        max_length=100,
-        blank=True,
-    )
-
-    # --------------------------------------------------------
-    # ICAO ITEM 16 - DESTINATION AND ALTERNATES
-    # --------------------------------------------------------
 
     destination_airport = models.CharField(
         max_length=4,
-        validators=[icao_airport_validator],
-    )
-
-    destination_airport_name = models.CharField(
-        max_length=150,
         blank=True,
-    )
-
-    destination_city = models.CharField(
-        max_length=100,
-        blank=True,
-    )
-
-    destination_country = models.CharField(
-        max_length=100,
-        blank=True,
-    )
-
-    destination_runway = models.CharField(
-        max_length=10,
-        blank=True,
-    )
-
-    destination_approach = models.CharField(
-        max_length=50,
-        blank=True,
-    )
-
-    total_eet = models.CharField(
-        max_length=4,
-        validators=[icao_time_validator],
-        help_text="Total estimated elapsed time in HHMM format.",
-    )
-
-    destination_alternate_1 = models.CharField(
-        max_length=4,
-        blank=True,
-        validators=[icao_airport_validator],
-    )
-
-    destination_alternate_2 = models.CharField(
-        max_length=4,
-        blank=True,
-        validators=[icao_airport_validator],
-    )
-
-    takeoff_alternate = models.CharField(
-        max_length=4,
-        blank=True,
-        validators=[icao_airport_validator],
+        default="",
+        db_index=True,
+        help_text="Denormalized from destination filing for listings.",
     )
 
     # --------------------------------------------------------
-    # ICAO ITEM 18 - OTHER INFORMATION
-    # --------------------------------------------------------
-
-    special_handling = models.CharField(
-        max_length=100,
-        blank=True,
-    )
-
-    pbn = models.CharField(
-        max_length=100,
-        blank=True,
-    )
-
-    navigation_information = models.TextField(
-        blank=True,
-    )
-
-    communication_information = models.TextField(
-        blank=True,
-    )
-
-    surveillance_information = models.TextField(
-        blank=True,
-    )
-
-    date_of_flight = models.DateField(
-        null=True,
-        blank=True,
-    )
-
-    selcal = models.CharField(
-        max_length=4,
-        blank=True,
-    )
-
-    aircraft_address = models.CharField(
-        max_length=6,
-        blank=True,
-        help_text="24-bit aircraft address in hexadecimal.",
-    )
-
-    operator_remarks = models.TextField(
-        blank=True,
-    )
-
-    # --------------------------------------------------------
-    # ICAO ITEM 19 - SUPPLEMENTARY INFORMATION
-    # --------------------------------------------------------
-
-    fuel_endurance = models.CharField(
-        max_length=4,
-        blank=True,
-        validators=[icao_time_validator],
-        help_text="Fuel endurance in HHMM format.",
-    )
-
-    persons_on_board = models.PositiveSmallIntegerField(
-        null=True,
-        blank=True,
-    )
-
-    pilot_in_command = models.CharField(
-        max_length=150,
-        blank=True,
-    )
-
-    emergency_radio = models.JSONField(
-        default=dict,
-        blank=True,
-    )
-
-    survival_equipment = models.JSONField(
-        default=dict,
-        blank=True,
-    )
-
-    life_jackets = models.JSONField(
-        default=dict,
-        blank=True,
-    )
-
-    dinghies = models.JSONField(
-        default=dict,
-        blank=True,
-    )
-
-    aircraft_colour_markings = models.CharField(
-        max_length=150,
-        blank=True,
-    )
-
-    emergency_contact = models.CharField(
-        max_length=150,
-        blank=True,
-    )
-
-    # --------------------------------------------------------
-    # FLIGHT CREW
-    # --------------------------------------------------------
-
-    first_officer = models.CharField(
-        max_length=150,
-        blank=True,
-    )
-
-    additional_crew = models.JSONField(
-        default=list,
-        blank=True,
-    )
-
-    cabin_crew_count = models.PositiveSmallIntegerField(
-        null=True,
-        blank=True,
-    )
-
-    crew_information = models.JSONField(
-        default=dict,
-        blank=True,
-    )
-
-    # --------------------------------------------------------
-    # FLIGHT TIMING
+    # FLIGHT TIMING (operational envelope)
     # --------------------------------------------------------
 
     estimated_arrival_time = models.DateTimeField(
@@ -495,305 +118,7 @@ class FlightPlan(models.Model):
     )
 
     # --------------------------------------------------------
-    # FUEL PLANNING
-    # --------------------------------------------------------
-
-    fuel_unit = models.CharField(
-        max_length=10,
-        default="KG",
-    )
-
-    taxi_fuel = models.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        null=True,
-        blank=True,
-    )
-
-    trip_fuel = models.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        null=True,
-        blank=True,
-    )
-
-    contingency_fuel = models.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        null=True,
-        blank=True,
-    )
-
-    alternate_fuel = models.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        null=True,
-        blank=True,
-    )
-
-    final_reserve_fuel = models.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        null=True,
-        blank=True,
-    )
-
-    additional_fuel = models.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        null=True,
-        blank=True,
-    )
-
-    extra_fuel = models.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        null=True,
-        blank=True,
-    )
-
-    block_fuel = models.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        null=True,
-        blank=True,
-    )
-
-    takeoff_fuel = models.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        null=True,
-        blank=True,
-    )
-
-    planned_landing_fuel = models.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        null=True,
-        blank=True,
-    )
-
-    actual_landing_fuel = models.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        null=True,
-        blank=True,
-    )
-
-    # --------------------------------------------------------
-    # WEIGHT AND BALANCE
-    # --------------------------------------------------------
-
-    operating_empty_weight = models.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        null=True,
-        blank=True,
-    )
-
-    payload_weight = models.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        null=True,
-        blank=True,
-    )
-
-    zero_fuel_weight = models.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        null=True,
-        blank=True,
-    )
-
-    takeoff_weight = models.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        null=True,
-        blank=True,
-    )
-
-    landing_weight = models.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        null=True,
-        blank=True,
-    )
-
-    maximum_takeoff_weight = models.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        null=True,
-        blank=True,
-    )
-
-    maximum_landing_weight = models.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        null=True,
-        blank=True,
-    )
-
-    maximum_zero_fuel_weight = models.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        null=True,
-        blank=True,
-    )
-
-    centre_of_gravity = models.DecimalField(
-        max_digits=8,
-        decimal_places=3,
-        null=True,
-        blank=True,
-    )
-
-    weight_unit = models.CharField(
-        max_length=10,
-        default="KG",
-    )
-
-    passenger_count = models.PositiveSmallIntegerField(
-        null=True,
-        blank=True,
-    )
-
-    cargo_weight = models.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        null=True,
-        blank=True,
-    )
-
-    baggage_weight = models.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        null=True,
-        blank=True,
-    )
-
-    # --------------------------------------------------------
-    # PERFORMANCE
-    # --------------------------------------------------------
-
-    takeoff_runway = models.CharField(
-        max_length=10,
-        blank=True,
-    )
-
-    landing_runway = models.CharField(
-        max_length=10,
-        blank=True,
-    )
-
-    takeoff_temperature = models.DecimalField(
-        max_digits=5,
-        decimal_places=2,
-        null=True,
-        blank=True,
-    )
-
-    pressure_altitude = models.IntegerField(
-        null=True,
-        blank=True,
-    )
-
-    qnh = models.DecimalField(
-        max_digits=6,
-        decimal_places=2,
-        null=True,
-        blank=True,
-    )
-
-    v1 = models.PositiveSmallIntegerField(
-        null=True,
-        blank=True,
-    )
-
-    vr = models.PositiveSmallIntegerField(
-        null=True,
-        blank=True,
-    )
-
-    v2 = models.PositiveSmallIntegerField(
-        null=True,
-        blank=True,
-    )
-
-    vref = models.PositiveSmallIntegerField(
-        null=True,
-        blank=True,
-    )
-
-    vapp = models.PositiveSmallIntegerField(
-        null=True,
-        blank=True,
-    )
-
-    takeoff_performance = models.JSONField(
-        default=dict,
-        blank=True,
-    )
-
-    landing_performance = models.JSONField(
-        default=dict,
-        blank=True,
-    )
-
-    # --------------------------------------------------------
-    # WEATHER AND NOTAMS
-    # --------------------------------------------------------
-
-    weather_information = models.JSONField(
-        default=dict,
-        blank=True,
-    )
-
-    notam_information = models.JSONField(
-        default=dict,
-        blank=True,
-    )
-
-    weather_briefing_time = models.DateTimeField(
-        null=True,
-        blank=True,
-    )
-
-    # --------------------------------------------------------
-    # ATC AND REGULATORY INFORMATION
-    # --------------------------------------------------------
-
-    atc_clearance_reference = models.CharField(
-        max_length=100,
-        blank=True,
-    )
-
-    atc_clearance_status = models.CharField(
-        max_length=30,
-        blank=True,
-    )
-
-    squawk_code = models.CharField(
-        max_length=4,
-        blank=True,
-    )
-
-    ctot = models.DateTimeField(
-        null=True,
-        blank=True,
-    )
-
-    flight_permits = models.JSONField(
-        default=list,
-        blank=True,
-    )
-
-    regulatory_information = models.JSONField(
-        default=dict,
-        blank=True,
-    )
-
-    # --------------------------------------------------------
-    # SAFETY AND TECHNICAL INFORMATION
+    # MONITORING AND SAFETY
     # --------------------------------------------------------
 
     risk_assessment = models.JSONField(
@@ -816,10 +141,6 @@ class FlightPlan(models.Model):
         blank=True,
     )
 
-    # --------------------------------------------------------
-    # FLIGHT MONITORING
-    # --------------------------------------------------------
-
     actual_route = models.TextField(
         blank=True,
     )
@@ -831,18 +152,7 @@ class FlightPlan(models.Model):
         blank=True,
     )
 
-    diversion_airport = models.CharField(
-        max_length=4,
-        blank=True,
-        validators=[icao_airport_validator],
-    )
-
     diversion_reason = models.TextField(
-        blank=True,
-    )
-
-    flight_events = models.JSONField(
-        default=list,
         blank=True,
     )
 
@@ -883,20 +193,6 @@ class FlightPlan(models.Model):
 
     additional_information = models.JSONField(
         default=dict,
-        blank=True,
-    )
-
-    # --------------------------------------------------------
-    # DOCUMENTS AND APPROVALS
-    # --------------------------------------------------------
-
-    flight_documents = models.JSONField(
-        default=list,
-        blank=True,
-    )
-
-    approvals = models.JSONField(
-        default=list,
         blank=True,
     )
 
@@ -947,210 +243,220 @@ class FlightPlan(models.Model):
     )
 
     # ========================================================
+    # CHILD ACCESS HELPERS
+    # ========================================================
+
+    def _get_child(self, related_name: str):
+        try:
+            return getattr(self, related_name)
+        except ObjectDoesNotExist:
+            return None
+
+    def _get_or_build_child(self, model_class: type[models.Model], related_name: str):
+        child = self._get_child(related_name)
+        if child is not None:
+            return child
+        return model_class(flight_plan=self)
+
+    def ensure_child_models(self) -> None:
+        if not self.pk:
+            return
+        for model_class in get_one_to_one_model_classes():
+            related_name = model_class._meta.get_field("flight_plan").remote_field.related_name
+            child = self._get_child(related_name)
+            if child is None:
+                model_class.objects.get_or_create(flight_plan=self)
+
+    def sync_denormalized_airports(self) -> None:
+        departure = self._get_child("departure_filing")
+        destination = self._get_child("destination_filing")
+        if departure is not None:
+            self.departure_airport = departure.departure_airport or ""
+        if destination is not None:
+            self.destination_airport = destination.destination_airport or ""
+
+    def build_snapshot(self) -> dict:
+        """Serialize plan state for revision storage."""
+        data: dict = {}
+        for field in self._meta.concrete_fields:
+            if field.name in {"id"}:
+                continue
+            value = getattr(self, field.name)
+            if hasattr(value, "isoformat"):
+                value = value.isoformat()
+            data[field.name] = value
+        for model_class in get_one_to_one_model_classes():
+            related_name = model_class._meta.get_field("flight_plan").remote_field.related_name
+            child = self._get_child(related_name)
+            if child is None:
+                continue
+            child_data = {}
+            for field in model_class._meta.concrete_fields:
+                if field.name == "flight_plan":
+                    continue
+                val = getattr(child, field.name)
+                if hasattr(val, "isoformat"):
+                    val = val.isoformat()
+                child_data[field.name] = val
+            data[related_name] = child_data
+        return data
+
+    # ========================================================
+    # ALTERNATE DEPRECATED ACCESSORS
+    # ========================================================
+
+    _ALTERNATE_ROLE_MAP = {
+        "destination_alternate_1": "DESTINATION_1",
+        "destination_alternate_2": "DESTINATION_2",
+        "takeoff_alternate": "TAKEOFF",
+        "diversion_airport": "DIVERSION",
+    }
+
+    def _alternate_icao(self, role: str) -> str:
+
+        warnings.warn(
+            "Flat alternate fields on FlightPlan are deprecated; use flight_plan.alternates.",
+            DeprecationWarning,
+            stacklevel=3,
+        )
+        alt = self.alternates.filter(role=role).first()
+        return alt.icao_code if alt else ""
+
+    def _set_alternate_icao(self, role: str, value: str) -> None:
+        from django_flightplan.models.operational.children import FlightAlternate
+
+        warnings.warn(
+            "Flat alternate fields on FlightPlan are deprecated; use flight_plan.alternates.",
+            DeprecationWarning,
+            stacklevel=3,
+        )
+        if not value:
+            self.alternates.filter(role=role).delete()
+            return
+        FlightAlternate.objects.update_or_create(
+            flight_plan=self,
+            role=role,
+            defaults={"icao_code": value},
+        )
+
+    @property
+    def destination_alternate_1(self) -> str:
+        return self._alternate_icao("DESTINATION_1")
+
+    @destination_alternate_1.setter
+    def destination_alternate_1(self, value: str) -> None:
+        self._set_alternate_icao("DESTINATION_1", value)
+
+    @property
+    def destination_alternate_2(self) -> str:
+        return self._alternate_icao("DESTINATION_2")
+
+    @destination_alternate_2.setter
+    def destination_alternate_2(self, value: str) -> None:
+        self._set_alternate_icao("DESTINATION_2", value)
+
+    @property
+    def takeoff_alternate(self) -> str:
+        return self._alternate_icao("TAKEOFF")
+
+    @takeoff_alternate.setter
+    def takeoff_alternate(self, value: str) -> None:
+        self._set_alternate_icao("TAKEOFF", value)
+
+    @property
+    def diversion_airport(self) -> str:
+        return self._alternate_icao("DIVERSION")
+
+    @diversion_airport.setter
+    def diversion_airport(self, value: str) -> None:
+        self._set_alternate_icao("DIVERSION", value)
+
+    # ========================================================
     # VALIDATION
     # ========================================================
 
-    def clean(self):
+    def clean(self) -> None:
         super().clean()
 
-        errors = {}
+        errors: dict[str, list[ValidationError] | str] = {}
 
-        # ----------------------------------------------------
-        # Required fields for filing and operational release
-        # ----------------------------------------------------
+        departure = self._get_or_build_child(
+            _model("FlightDepartureFiling"),
+            "departure_filing",
+        )
+        destination = self._get_or_build_child(
+            _model("FlightDestinationFiling"),
+            "destination_filing",
+        )
 
         if self.status != self.Status.DRAFT:
-            required_fields = [
-                "flight_date",
-                "aircraft_identification",
-                "flight_rules",
-                "flight_type",
-                "aircraft_type",
-                "wake_turbulence_category",
-                "departure_airport",
-                "eobt",
-                "equipment_com_nav",
-                "equipment_sur",
-                "cruising_speed",
-                "cruising_level",
-                "route",
-                "destination_airport",
-                "total_eet",
-            ]
+            for model_class in get_one_to_one_model_classes():
+                related_name = model_class._meta.get_field("flight_plan").remote_field.related_name
+                child = self._get_or_build_child(model_class, related_name)
+                filing_fields = ()
+                if hasattr(model_class, "filing_field_names"):
+                    filing_fields = model_class.filing_field_names()
+                for field_name in filing_fields:
+                    value = getattr(child, field_name, None)
+                    if value is None or value == "":
+                        flat_key = _flat_key_for(related_name, field_name)
+                        errors[flat_key or f"{related_name}__{field_name}"] = (
+                            "This field is required before filing."
+                        )
 
-            for field in required_fields:
-                value = getattr(self, field, None)
-
-                if value is None or value == "":
-                    errors[field] = "This field is required before filing."
-
-        # ----------------------------------------------------
-        # Departure and destination must differ
-        # ----------------------------------------------------
-
-        if (
-            self.departure_airport
-            and self.destination_airport
-            and self.departure_airport == self.destination_airport
-        ):
+        dep_apt = getattr(departure, "departure_airport", "") or ""
+        dest_apt = getattr(destination, "destination_airport", "") or ""
+        if dep_apt and dest_apt and dep_apt == dest_apt:
             errors["destination_airport"] = "Departure and destination airports must be different."
 
-        # ----------------------------------------------------
-        # Flight timing validation
-        # ----------------------------------------------------
-
-        if self.eobt and self.eobt.tzinfo is None:
-            errors["eobt"] = "EOBT must be timezone-aware."
-
-        if self.estimated_arrival_time and self.eobt:
-            if self.estimated_arrival_time <= self.eobt:
+        eobt = getattr(departure, "eobt", None)
+        if self.estimated_arrival_time and eobt:
+            if self.estimated_arrival_time <= eobt:
                 errors["estimated_arrival_time"] = "Estimated arrival must be after EOBT."
 
-        if self.actual_landing_time and self.actual_takeoff_time:
-            if self.actual_landing_time <= self.actual_takeoff_time:
+        takeoff = getattr(departure, "actual_takeoff_time", None)
+        if self.actual_landing_time and takeoff:
+            if self.actual_landing_time <= takeoff:
                 errors["actual_landing_time"] = "Landing time must be after take-off time."
 
-        if self.actual_on_block_time and self.actual_off_block_time:
-            if self.actual_on_block_time <= self.actual_off_block_time:
+        if self.actual_on_block_time and getattr(departure, "actual_off_block_time", None):
+            if self.actual_on_block_time <= departure.actual_off_block_time:
                 errors["actual_on_block_time"] = "On-block time must be after off-block time."
 
-        # ----------------------------------------------------
-        # ICAO aircraft address validation
-        # ----------------------------------------------------
-
-        if self.aircraft_address:
-            if not re.fullmatch(r"[0-9A-Fa-f]{6}", self.aircraft_address):
-                errors["aircraft_address"] = (
-                    "Aircraft address must contain six hexadecimal characters."
-                )
-
-        # ----------------------------------------------------
-        # SELCAL validation
-        # ----------------------------------------------------
-
-        if self.selcal:
-            if not re.fullmatch(r"[A-HJ-NP-Z]{4}", self.selcal):
-                errors["selcal"] = "Invalid SELCAL code format."
-
-        # ----------------------------------------------------
-        # Transponder validation
-        # ----------------------------------------------------
-
-        if self.squawk_code:
-            if not re.fullmatch(r"[0-7]{4}", self.squawk_code):
-                errors["squawk_code"] = "Squawk code must contain four octal digits."
-
-        # ----------------------------------------------------
-        # Fuel validation
-        # ----------------------------------------------------
-
-        fuel_fields = [
-            "taxi_fuel",
-            "trip_fuel",
-            "contingency_fuel",
-            "alternate_fuel",
-            "final_reserve_fuel",
-            "additional_fuel",
-            "extra_fuel",
-            "block_fuel",
-            "takeoff_fuel",
-            "planned_landing_fuel",
-            "actual_landing_fuel",
-        ]
-
-        for field in fuel_fields:
-            value = getattr(self, field)
-
-            if value is not None and value < 0:
-                errors[field] = "Fuel quantity cannot be negative."
-
+        supp = self._get_or_build_child(
+            _model("FlightSupplementaryInformation"),
+            "supplementary_information_filing",
+        )
+        wb = self._get_or_build_child(_model("FlightWeightBalance"), "weight_balance")
         if (
-            self.block_fuel is not None
-            and self.takeoff_fuel is not None
-            and self.block_fuel < self.takeoff_fuel
-        ):
-            errors["block_fuel"] = "Block fuel cannot be less than take-off fuel."
-
-        # ----------------------------------------------------
-        # Weight validation
-        # ----------------------------------------------------
-
-        weight_fields = [
-            "operating_empty_weight",
-            "payload_weight",
-            "zero_fuel_weight",
-            "takeoff_weight",
-            "landing_weight",
-            "maximum_takeoff_weight",
-            "maximum_landing_weight",
-            "maximum_zero_fuel_weight",
-            "cargo_weight",
-            "baggage_weight",
-        ]
-
-        for field in weight_fields:
-            value = getattr(self, field)
-
-            if value is not None and value < 0:
-                errors[field] = "Weight cannot be negative."
-
-        if (
-            self.takeoff_weight is not None
-            and self.maximum_takeoff_weight is not None
-            and self.takeoff_weight > self.maximum_takeoff_weight
-        ):
-            errors["takeoff_weight"] = "Take-off weight exceeds maximum take-off weight."
-
-        if (
-            self.landing_weight is not None
-            and self.maximum_landing_weight is not None
-            and self.landing_weight > self.maximum_landing_weight
-        ):
-            errors["landing_weight"] = "Landing weight exceeds maximum landing weight."
-
-        if (
-            self.zero_fuel_weight is not None
-            and self.maximum_zero_fuel_weight is not None
-            and self.zero_fuel_weight > self.maximum_zero_fuel_weight
-        ):
-            errors["zero_fuel_weight"] = "Zero fuel weight exceeds maximum zero fuel weight."
-
-        # ----------------------------------------------------
-        # Take-off speed validation
-        # ----------------------------------------------------
-
-        if self.v1 and self.vr and self.v2:
-            if not (self.v1 <= self.vr <= self.v2):
-                errors["v1"] = "Take-off speeds must satisfy V1 <= VR <= V2."
-
-        # ----------------------------------------------------
-        # Passenger validation
-        # ----------------------------------------------------
-
-        if self.persons_on_board is not None and self.persons_on_board < 1:
-            errors["persons_on_board"] = "Persons on board must be at least one."
-
-        if (
-            self.passenger_count is not None
-            and self.persons_on_board is not None
-            and self.passenger_count > self.persons_on_board
+            wb.passenger_count is not None
+            and supp.persons_on_board is not None
+            and wb.passenger_count > supp.persons_on_board
         ):
             errors["passenger_count"] = "Passenger count cannot exceed persons on board."
-
-        # ----------------------------------------------------
-        # Status-specific validation
-        # ----------------------------------------------------
 
         if self.status == self.Status.COMPLETED:
             if not self.actual_landing_time:
                 errors["actual_landing_time"] = (
                     "Actual landing time is required to complete the flight."
                 )
-
             if not self.actual_on_block_time:
                 errors["actual_on_block_time"] = (
                     "Actual on-block time is required to complete the flight."
                 )
+
+        child_exclude = ["flight_plan"] if self._state.adding else []
+        for model_class in get_one_to_one_model_classes():
+            related_name = model_class._meta.get_field("flight_plan").remote_field.related_name
+            child = self._get_child(related_name)
+            if child is None:
+                continue
+            try:
+                child.full_clean(exclude=child_exclude)
+            except ValidationError as exc:
+                for key, msgs in exc.error_dict.items():
+                    flat_key = _flat_key_for(related_name, key)
+                    errors[flat_key or f"{related_name}__{key}"] = msgs
 
         if errors:
             raise ValidationError(errors)
@@ -1159,9 +465,17 @@ class FlightPlan(models.Model):
     # SAVE
     # ========================================================
 
+    _version_before_save: int | None = None
+
     def save(self, *args, **kwargs):
         if not self.pk and not self.id:
             self.id = uuid.uuid4()
+
+        self._version_before_save = (
+            type(self).objects.filter(pk=self.pk).values_list("version", flat=True).first()
+            if self.pk
+            else None
+        )
 
         if not self.flight_plan_number:
             prefix = get_setting("FLIGHTPLAN_NUMBER_PREFIX")
@@ -1169,6 +483,8 @@ class FlightPlan(models.Model):
 
         if get_setting("FLIGHTPLAN_VALIDATE_ON_SAVE"):
             self.full_clean()
+
+        self.sync_denormalized_airports()
 
         if self.status == self.Status.FILED and not self.filed_at:
             self.filed_at = timezone.now()
@@ -1178,20 +494,45 @@ class FlightPlan(models.Model):
 
         super().save(*args, **kwargs)
 
+        self._save_children()
+        if get_setting("FLIGHTPLAN_AUTO_CREATE_CHILDREN"):
+            self.ensure_child_models()
+
+        if get_setting("FLIGHTPLAN_RECORD_REVISIONS") and self._version_before_save is not None:
+            if self.version > self._version_before_save:
+                from django_flightplan.models.operational.revision import FlightPlanRevision
+
+                FlightPlanRevision.objects.create(
+                    flight_plan=self,
+                    revision_number=self.version,
+                    created_by=self.updated_by,
+                    snapshot=self.build_snapshot(),
+                )
+
+    def _save_children(self) -> None:
+        if not self.pk:
+            return
+        for model_class in get_one_to_one_model_classes():
+            related_name = model_class._meta.get_field("flight_plan").remote_field.related_name
+            child = self._get_child(related_name)
+            if child is None:
+                continue
+            if child.flight_plan_id != self.pk:
+                child.flight_plan = self
+            child.save()
+
     # ========================================================
     # STRING REPRESENTATION
     # ========================================================
 
     def __str__(self):
-        return (
-            f"{self.aircraft_identification}: "
-            f"{self.departure_airport} → {self.destination_airport} "
-            f"({self.flight_date})"
-        )
-
-    # ========================================================
-    # META
-    # ========================================================
+        dep = self.departure_airport or "????"
+        dest = self.destination_airport or "????"
+        callsign = ""
+        ident = self._get_child("aircraft_identification_filing")
+        if ident is not None:
+            callsign = ident.aircraft_identification or "????"
+        return f"{callsign}: {dep} → {dest} ({self.flight_date})"
 
     class Meta:
         verbose_name = "Flight Plan"
@@ -1199,7 +540,6 @@ class FlightPlan(models.Model):
 
         ordering = [
             "-flight_date",
-            "-eobt",
         ]
 
         indexes = [
@@ -1211,8 +551,20 @@ class FlightPlan(models.Model):
                 fields=["departure_airport", "destination_airport"],
                 name="fp_route_idx",
             ),
-            models.Index(
-                fields=["aircraft_identification"],
-                name="fp_callsign_idx",
-            ),
         ]
+
+
+def _model(name: str) -> type[models.Model]:
+    from django.apps import apps
+
+    return apps.get_model("django_flightplan", name)
+
+
+def _flat_key_for(related_name: str, field_name: str) -> str | None:
+    for flat, (rel, attr) in DEPRECATED_FLAT_FIELDS.items():
+        if rel == related_name and attr == field_name:
+            return flat
+    return None
+
+
+attach_deprecated_properties(FlightPlan)

@@ -3,6 +3,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 
 from django_flightplan.models import FlightPlan
+from django_flightplan.services import create_draft
 
 
 @pytest.fixture
@@ -26,13 +27,12 @@ def draft_kwargs():
 
 @pytest.mark.django_db
 def test_draft_allows_missing_filing_fields(draft_kwargs):
-    flight = FlightPlan(**draft_kwargs)
-    flight.save()
+    create_draft(**draft_kwargs)
 
 
 @pytest.mark.django_db
 def test_ready_requires_equipment(draft_kwargs):
-    flight = FlightPlan(**draft_kwargs)
+    flight = create_draft(**draft_kwargs)
     flight.status = FlightPlan.Status.READY
     with pytest.raises(ValidationError) as exc:
         flight.save()
@@ -41,8 +41,8 @@ def test_ready_requires_equipment(draft_kwargs):
 
 @pytest.mark.django_db
 def test_departure_destination_must_differ(draft_kwargs):
-    flight = FlightPlan(**draft_kwargs)
-    flight.destination_airport = "EDDF"
+    flight = create_draft(**draft_kwargs)
+    flight.destination_filing.destination_airport = "EDDF"
     with pytest.raises(ValidationError) as exc:
         flight.save()
     assert "destination_airport" in exc.value.error_dict
@@ -50,8 +50,8 @@ def test_departure_destination_must_differ(draft_kwargs):
 
 @pytest.mark.django_db
 def test_eobt_must_be_timezone_aware(draft_kwargs):
-    flight = FlightPlan(**draft_kwargs)
-    flight.eobt = timezone.datetime(2026, 11, 15, 12, 0)
+    flight = create_draft(**draft_kwargs)
+    flight.departure_filing.eobt = timezone.datetime(2026, 11, 15, 12, 0)
     with pytest.raises(ValidationError) as exc:
         flight.save()
     assert "eobt" in exc.value.error_dict
