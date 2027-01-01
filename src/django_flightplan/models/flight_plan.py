@@ -556,7 +556,7 @@ class FlightPlan(models.Model):
 def _model(name: str) -> type[models.Model]:
     from django.apps import apps
 
-    return apps.get_model("django_flightplan", name)
+    return apps.get_model("flightplan", name)
 
 
 def _flat_key_for(related_name: str, field_name: str) -> str | None:
