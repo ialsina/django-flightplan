@@ -1,11 +1,13 @@
-# django-icao-flightplan
+# django-flightplan
 
 Reusable Django application for storing and validating ICAO flight plans. ICAO filing items live on dedicated `IcaoItemModel` subclasses; operational data uses related one-to-one and child models (fuel, crew, alternates, revisions, and more).
 
 ## Installation
 
+The package is not on PyPI yet. Install it from Git:
+
 ```bash
-pip install django-icao-flightplan
+pip install "git+https://github.com/ialsina/django-flightplan.git"
 ```
 
 Or from a checkout:
@@ -26,7 +28,7 @@ INSTALLED_APPS = [
 Run migrations:
 
 ```bash
-python manage.py migrate django_flightplan
+python manage.py migrate flightplan
 ```
 
 Upgrading from the monolithic `FlightPlan` table: apply `0002`–`0004` in order. `0003_migrate_data` copies legacy columns into related models before `0004` drops them. Back up the database first: once flight plans exist, `0004` cannot be reversed.
@@ -144,3 +146,7 @@ pre-commit run --all-files
 - ICAO ATS FPL message parse/generate
 - Optional Django REST framework integration
 - Further normalization of operational JSON fields where reporting needs justify it
+
+## License
+
+MIT. See [LICENSE.txt](LICENSE.txt).
