@@ -137,6 +137,8 @@ pre-commit install
 pytest
 ```
 
+Tests use SQLite. To run them on PostgreSQL, as CI also does, install `psycopg[binary]` and set `TEST_POSTGRES_HOST` (see `tests/settings.py` for the other variables).
+
 Run hooks on all files (optional):
 
 ```bash

@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1" # weekly, to catch new Django releases and advisories
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install pre-commit
+      - run: pre-commit run --all-files --show-diff-on-failure
+
+  test:
+    name: Python ${{ matrix.python }}, Django ${{ matrix.django }}, ${{ matrix.database }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite]
+        python: ["3.10", "3.12", "3.14"]
+        django: ["5.2", "6.0", "6.1"]
+        exclude: # Django 6 needs Python 3.12
+          - { python: "3.10", django: "6.0" }
+          - { python: "3.10", django: "6.1" }
+        include:
+          - { python: "3.10", django: "5.0", database: sqlite } # oldest version allowed
+          - { python: "3.12", django: "5.2", database: postgresql }
+          - { python: "3.14", django: "6.1", database: postgresql }
+    services:
+      postgres:
+        image: ${{ matrix.database == 'postgresql' && 'postgres:16-alpine' || '' }}
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_POSTGRES_HOST: ${{ matrix.database == 'postgresql' && 'localhost' || '' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[dev]" "django~=${{ matrix.django }}.0" "psycopg[binary]"
+      - run: python -m pytest
+      - run: python src/example_project/manage.py makemigrations --check --dry-run
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install build twine
+      - run: python -m build
+      - run: twine check --strict dist/*
+      - name: Migrate a project that uses the built wheel
+        run: |
+          python -m venv /tmp/wheel
+          /tmp/wheel/bin/pip install dist/*.whl
+          cd src/example_project
+          /tmp/wheel/bin/python -c "import django_flightplan as f; assert 'site-packages' in f.__file__, f.__file__"
+          /tmp/wheel/bin/python -m django migrate --settings example_project.settings --pythonpath .
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install pip-audit
+      - run: pip-audit .
