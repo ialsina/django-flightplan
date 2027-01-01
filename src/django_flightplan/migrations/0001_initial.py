@@ -183,7 +183,7 @@ class Migration(migrations.Migration):
                 ('latitude', models.DecimalField(blank=True, decimal_places=7, max_digits=10, null=True)),
                 ('longitude', models.DecimalField(blank=True, decimal_places=7, max_digits=10, null=True)),
                 ('planned_altitude', models.PositiveIntegerField(blank=True, null=True)),
-                ('flight_plan', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='waypoints', to='django_flightplan.flightplan')),
+                ('flight_plan', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='waypoints', to='flightplan.flightplan')),
             ],
             options={
                 'verbose_name': 'Flight waypoint',

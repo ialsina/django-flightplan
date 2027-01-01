@@ -4,32 +4,32 @@ from django.db import migrations
 
 
 def forwards(apps, schema_editor):
-    FlightPlan = apps.get_model("django_flightplan", "FlightPlan")
+    FlightPlan = apps.get_model("flightplan", "FlightPlan")
     FlightAircraftIdentification = apps.get_model(
-        "django_flightplan", "FlightAircraftIdentification"
+        "flightplan", "FlightAircraftIdentification"
     )
-    FlightRulesAndType = apps.get_model("django_flightplan", "FlightRulesAndType")
-    FlightAircraftTypeAndWake = apps.get_model("django_flightplan", "FlightAircraftTypeAndWake")
-    FlightRadioEquipment = apps.get_model("django_flightplan", "FlightRadioEquipment")
-    FlightDepartureFiling = apps.get_model("django_flightplan", "FlightDepartureFiling")
-    FlightFiledRoute = apps.get_model("django_flightplan", "FlightFiledRoute")
-    FlightDestinationFiling = apps.get_model("django_flightplan", "FlightDestinationFiling")
-    FlightOtherInformation = apps.get_model("django_flightplan", "FlightOtherInformation")
+    FlightRulesAndType = apps.get_model("flightplan", "FlightRulesAndType")
+    FlightAircraftTypeAndWake = apps.get_model("flightplan", "FlightAircraftTypeAndWake")
+    FlightRadioEquipment = apps.get_model("flightplan", "FlightRadioEquipment")
+    FlightDepartureFiling = apps.get_model("flightplan", "FlightDepartureFiling")
+    FlightFiledRoute = apps.get_model("flightplan", "FlightFiledRoute")
+    FlightDestinationFiling = apps.get_model("flightplan", "FlightDestinationFiling")
+    FlightOtherInformation = apps.get_model("flightplan", "FlightOtherInformation")
     FlightSupplementaryInformation = apps.get_model(
-        "django_flightplan", "FlightSupplementaryInformation"
+        "flightplan", "FlightSupplementaryInformation"
     )
-    FlightCrewAssignment = apps.get_model("django_flightplan", "FlightCrewAssignment")
-    FlightFuel = apps.get_model("django_flightplan", "FlightFuel")
-    FlightWeightBalance = apps.get_model("django_flightplan", "FlightWeightBalance")
-    FlightPerformance = apps.get_model("django_flightplan", "FlightPerformance")
-    FlightWeather = apps.get_model("django_flightplan", "FlightWeather")
-    FlightNOTAM = apps.get_model("django_flightplan", "FlightNOTAM")
-    FlightATC = apps.get_model("django_flightplan", "FlightATC")
-    FlightAlternate = apps.get_model("django_flightplan", "FlightAlternate")
-    FlightPermit = apps.get_model("django_flightplan", "FlightPermit")
-    FlightDocument = apps.get_model("django_flightplan", "FlightDocument")
-    FlightApproval = apps.get_model("django_flightplan", "FlightApproval")
-    FlightEvent = apps.get_model("django_flightplan", "FlightEvent")
+    FlightCrewAssignment = apps.get_model("flightplan", "FlightCrewAssignment")
+    FlightFuel = apps.get_model("flightplan", "FlightFuel")
+    FlightWeightBalance = apps.get_model("flightplan", "FlightWeightBalance")
+    FlightPerformance = apps.get_model("flightplan", "FlightPerformance")
+    FlightWeather = apps.get_model("flightplan", "FlightWeather")
+    FlightNOTAM = apps.get_model("flightplan", "FlightNOTAM")
+    FlightATC = apps.get_model("flightplan", "FlightATC")
+    FlightAlternate = apps.get_model("flightplan", "FlightAlternate")
+    FlightPermit = apps.get_model("flightplan", "FlightPermit")
+    FlightDocument = apps.get_model("flightplan", "FlightDocument")
+    FlightApproval = apps.get_model("flightplan", "FlightApproval")
+    FlightEvent = apps.get_model("flightplan", "FlightEvent")
 
     alternate_map = (
         ("destination_alternate_1", "DESTINATION_1"),
@@ -283,7 +283,7 @@ def backwards(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("django_flightplan", "0002_split_models"),
+        ("flightplan", "0002_split_models"),
     ]
 
     operations = [
