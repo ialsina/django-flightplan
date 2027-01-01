@@ -1,5 +1,9 @@
 from django.contrib import admin
+from django.core.exceptions import ValidationError
+from django.forms.formsets import all_valid
+from django.forms.models import BaseInlineFormSet
 
+from django_flightplan.forms import FlightPlanForm
 from django_flightplan.models import (
     FlightAircraftIdentification,
     FlightAircraftTypeAndWake,
@@ -27,6 +31,7 @@ from django_flightplan.models.operational.children import (
 )
 from django_flightplan.models.operational.notam import FlightNOTAM
 from django_flightplan.models.operational.weather import FlightWeather
+from django_flightplan.models.registry import child_field_for_error
 
 
 class FlightWaypointInline(admin.TabularInline):
@@ -60,7 +65,17 @@ class FlightApprovalInline(admin.TabularInline):
     extra = 0
 
 
+class PlanInlineFormSet(BaseInlineFormSet):
+    """Formset that FlightPlanAdmin can mark invalid because of the plan as a whole."""
+
+    plan_is_invalid = False
+
+    def is_valid(self) -> bool:
+        return super().is_valid() and not self.plan_is_invalid
+
+
 class OneToOneInline(admin.StackedInline):
+    formset = PlanInlineFormSet
     can_delete = False
     extra = 0
     max_num = 1
@@ -142,6 +157,7 @@ class FlightATCInline(OneToOneInline):
 
 @admin.register(FlightPlan)
 class FlightPlanAdmin(admin.ModelAdmin):
+    form = FlightPlanForm
     inlines = [
         FlightAircraftIdentificationInline,
         FlightRulesAndTypeInline,
@@ -265,3 +281,49 @@ class FlightPlanAdmin(admin.ModelAdmin):
             },
         ),
     )
+
+    # The plan's rules span its inlines, but Django validates the main form without
+    # them. So the form skips those rules, and save_form(), which runs once the form is
+    # valid and the inlines are bound, applies them to the plan as submitted.
+
+    def get_form(self, request, obj=None, change=False, **kwargs):
+        form = super().get_form(request, obj, change=change, **kwargs)
+        inlines = self.get_inline_instances(request, obj)
+        form.defer_related_validation = any(isinstance(i, OneToOneInline) for i in inlines)
+        return form
+
+    def _create_formsets(self, request, obj, change):
+        formsets, inlines = super()._create_formsets(request, obj, change)
+        if request.method == "POST":
+            obj._admin_formsets = formsets
+            # Errors attached to an inline that is shown read-only would not be visible.
+            obj._admin_editable_formsets = {
+                formset.fk.remote_field.related_name: formset
+                for formset, inline in zip(formsets, inlines, strict=True)
+                if isinstance(inline, OneToOneInline)
+                and (inline.has_change_permission(request, obj) or not formset.initial_forms)
+            }
+        return formsets, inlines
+
+    def save_form(self, request, form, change):
+        plan = super().save_form(request, form, change)
+        # all_valid() also attaches the submitted objects to the plan.
+        if form.defer_related_validation and all_valid(plan._admin_formsets):
+            try:
+                plan.clean()
+            except ValidationError as exc:
+                self._add_plan_errors(plan, form, exc.error_dict)
+        return plan
+
+    def _add_plan_errors(self, plan, form, errors) -> None:
+        for key, messages in errors.items():
+            related_name, attr = child_field_for_error(key) or (None, None)
+            formset = plan._admin_editable_formsets.get(related_name)
+            if formset is not None and formset.forms and attr in formset.forms[0].fields:
+                formset.forms[0].add_error(attr, messages)
+            else:
+                form.add_error(None, ValidationError({key: messages}))
+        # Django has already accepted the main form, so only a formset can stop the save.
+        for formset in plan._admin_formsets:
+            if isinstance(formset, PlanInlineFormSet):
+                formset.plan_is_invalid = True

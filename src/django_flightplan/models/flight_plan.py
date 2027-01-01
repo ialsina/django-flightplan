@@ -369,8 +369,13 @@ class FlightPlan(models.Model):
     # VALIDATION
     # ========================================================
 
+    # Lets a form postpone clean() until the related models are validated too.
+    _skip_related_validation = False
+
     def clean(self) -> None:
         super().clean()
+        if self._skip_related_validation:
+            return
 
         errors: dict[str, list[ValidationError] | str] = {}
 

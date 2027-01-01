@@ -20,7 +20,8 @@ class IcaoItemModel(models.Model):
 
     def clean(self) -> None:
         super().clean()
-        if self.flight_plan_id is None:
+        # An assigned but unsaved plan has no id yet, as on the admin "add" page.
+        if self.flight_plan_id is None and not self._meta.get_field("flight_plan").is_cached(self):
             raise ValidationError({"flight_plan": "Flight plan is required."})
         self.clean_icao_item()
 

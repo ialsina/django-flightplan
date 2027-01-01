@@ -174,6 +174,14 @@ RELATED_TO_MODEL: dict[str, str] = {
 }
 
 
+def child_field_for_error(key: str) -> tuple[str, str] | None:
+    """Map an error key raised by FlightPlan.clean() to (related_name, field)."""
+    if key in FLAT_KWARGS_TO_CHILD:
+        return FLAT_KWARGS_TO_CHILD[key]
+    related_name, separator, attr = key.partition("__")
+    return (related_name, attr) if separator and related_name in RELATED_TO_MODEL else None
+
+
 def get_one_to_one_model_classes() -> list[type[models.Model]]:
     from django.apps import apps
 

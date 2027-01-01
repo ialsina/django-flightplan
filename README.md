@@ -104,6 +104,8 @@ By default, `FlightPlan.save()` calls `full_clean()` when `FLIGHTPLAN_VALIDATE_O
 
 `QuerySet.update()`, `bulk_create()`, and raw SQL bypass model validation. Use `django_flightplan.services.validate_flight_plan()` and `transition_status()` for controlled status changes in application code.
 
+`FlightPlan.clean()` also reports errors about related models. If you build your own form for `FlightPlan`, extend `django_flightplan.forms.FlightPlanForm` so that those errors are displayed; a plain `ModelForm` raises `ValueError` for them.
+
 ## Optional settings
 
 | Setting | Default | Description |
