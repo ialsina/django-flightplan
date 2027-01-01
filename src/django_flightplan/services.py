@@ -143,13 +143,30 @@ def transition_status(
     *,
     user=None,
 ) -> FlightPlan:
-    current = flight_plan.status
-    allowed = ALLOWED_STATUS_TRANSITIONS.get(current, set())
-    if new_status not in allowed:
-        raise ValidationError(f"Cannot transition from {current} to {new_status}.")
+    """Move a plan to new_status, or raise ValidationError and leave it unchanged.
 
-    flight_plan.status = new_status
+    The transition is checked against the stored status with the row locked, so an
+    outdated instance cannot override a change made elsewhere. Permissions are not
+    checked: callers decide who may do this.
+    """
+    using = router.db_for_write(FlightPlan, instance=flight_plan)
+    restore = {name: getattr(flight_plan, name) for name in ("status", "filed_at", "completed_at")}
     if user is not None:
-        flight_plan.updated_by = user
-    flight_plan.save()
+        restore["updated_by"] = flight_plan.updated_by
+
+    try:
+        with transaction.atomic(using=using):
+            stored = FlightPlan.objects.using(using).select_for_update().filter(pk=flight_plan.pk)
+            current = stored.values_list("status", flat=True).first() or flight_plan.status
+            if new_status not in ALLOWED_STATUS_TRANSITIONS.get(current, set()):
+                raise ValidationError(f"Cannot transition from {current} to {new_status}.")
+
+            flight_plan.status = new_status
+            if user is not None:
+                flight_plan.updated_by = user
+            flight_plan.save(using=using)
+    except Exception:
+        for name, value in restore.items():
+            setattr(flight_plan, name, value)
+        raise
     return flight_plan
