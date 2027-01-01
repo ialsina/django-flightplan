@@ -276,15 +276,12 @@ class FlightPlan(models.Model):
             self.destination_airport = destination.destination_airport or ""
 
     def build_snapshot(self) -> dict:
-        """Serialize plan state for revision storage."""
+        """Serialize plan state for revision storage, using only plain JSON types."""
         data: dict = {}
         for field in self._meta.concrete_fields:
             if field.name in {"id"}:
                 continue
-            value = getattr(self, field.name)
-            if hasattr(value, "isoformat"):
-                value = value.isoformat()
-            data[field.name] = value
+            data[field.name] = _snapshot_value(self, field)
         for model_class in get_one_to_one_model_classes():
             related_name = model_class._meta.get_field("flight_plan").remote_field.related_name
             child = self._get_child(related_name)
@@ -294,10 +291,7 @@ class FlightPlan(models.Model):
             for field in model_class._meta.concrete_fields:
                 if field.name == "flight_plan":
                     continue
-                val = getattr(child, field.name)
-                if hasattr(val, "isoformat"):
-                    val = val.isoformat()
-                child_data[field.name] = val
+                child_data[field.name] = _snapshot_value(child, field)
             data[related_name] = child_data
         return data
 
@@ -546,6 +540,16 @@ class FlightPlan(models.Model):
                 name="fp_route_idx",
             ),
         ]
+
+
+def _snapshot_value(instance: models.Model, field: models.Field):
+    """Return a field value as a plain JSON type; foreign keys become the related pk."""
+    value = field.value_from_object(instance)
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    if value is None or isinstance(value, bool | int | float | str | list | dict):
+        return value
+    return str(value)  # Decimal, UUID
 
 
 def _model(name: str) -> type[models.Model]:
