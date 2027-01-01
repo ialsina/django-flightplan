@@ -29,7 +29,12 @@ Run migrations:
 python manage.py migrate django_flightplan
 ```
 
-Upgrading from the monolithic `FlightPlan` table: apply `0002`–`0004` in order. `0003_migrate_data` copies legacy columns into related models before `0004` drops them.
+Upgrading from the monolithic `FlightPlan` table: apply `0002`–`0004` in order. `0003_migrate_data` copies legacy columns into related models before `0004` drops them. Back up the database first: once flight plans exist, `0004` cannot be reversed.
+
+Legacy JSON items that do not fit the new models are kept rather than dropped:
+
+- Values that are too long or not a valid date are left blank on the new row; the original item is in its `metadata`.
+- Items that cannot become a row (events without a valid `occurred_at`, entries that are not objects) are stored in the plan's `additional_information["unmigrated_legacy_data"]`.
 
 ## Architecture
 

@@ -1,9 +1,46 @@
 # Data migration from monolithic FlightPlan columns to related models
 
-from django.db import migrations
+from types import SimpleNamespace
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db import migrations, models
+from django.utils import timezone
+
+UNMIGRATED_KEY = "unmigrated_legacy_data"
+
+
+def _as_list(value):
+    """Legacy list columns were free-form JSON, so tolerate a bare value."""
+    if not value:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
+def _text(item, key, max_length, default=""):
+    """Return item[key] if it fits the new column; the full item is kept in metadata."""
+    value = item.get(key)
+    if value is None or value == "":
+        return default
+    value = str(value)
+    return value if len(value) <= max_length else default
+
+
+def _datetime(value):
+    """Parse a legacy JSON timestamp, or return None if it is missing or invalid."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = models.DateTimeField().to_python(value)
+    except ValidationError:
+        return None
+    if parsed is not None and settings.USE_TZ and timezone.is_naive(parsed):
+        parsed = timezone.make_aware(parsed, timezone.get_default_timezone())
+    return parsed
 
 
 def forwards(apps, schema_editor):
+    db = schema_editor.connection.alias
     FlightPlan = apps.get_model("flightplan", "FlightPlan")
     FlightAircraftIdentification = apps.get_model(
         "flightplan", "FlightAircraftIdentification"
@@ -38,23 +75,28 @@ def forwards(apps, schema_editor):
         ("diversion_airport", "DIVERSION"),
     )
 
-    for fp in FlightPlan.objects.all().iterator():
+    # Read plain values, not model instances: in this state the reverse relation
+    # FlightApproval.flight_plan (related_name="approvals") shadows the legacy
+    # FlightPlan.approvals column, so instantiating a FlightPlan raises TypeError.
+    for row in FlightPlan.objects.using(db).values().iterator():
+        fp = SimpleNamespace(pk=row["id"], **row)
+        unmigrated = {}
         dep_icao = getattr(fp, "departure_airport", "") or ""
         dest_icao = getattr(fp, "destination_airport", "") or ""
 
-        FlightAircraftIdentification.objects.update_or_create(
-            flight_plan=fp,
+        FlightAircraftIdentification.objects.using(db).update_or_create(
+            flight_plan_id=fp.pk,
             defaults={"aircraft_identification": getattr(fp, "aircraft_identification", "") or ""},
         )
-        FlightRulesAndType.objects.update_or_create(
-            flight_plan=fp,
+        FlightRulesAndType.objects.using(db).update_or_create(
+            flight_plan_id=fp.pk,
             defaults={
                 "flight_rules": getattr(fp, "flight_rules", "") or "",
                 "flight_type": getattr(fp, "flight_type", "") or "",
             },
         )
-        FlightAircraftTypeAndWake.objects.update_or_create(
-            flight_plan=fp,
+        FlightAircraftTypeAndWake.objects.using(db).update_or_create(
+            flight_plan_id=fp.pk,
             defaults={
                 "number_of_aircraft": getattr(fp, "number_of_aircraft", 1) or 1,
                 "aircraft_type": getattr(fp, "aircraft_type", "") or "",
@@ -66,15 +108,15 @@ def forwards(apps, schema_editor):
                 "aircraft_serial_number": getattr(fp, "aircraft_serial_number", "") or "",
             },
         )
-        FlightRadioEquipment.objects.update_or_create(
-            flight_plan=fp,
+        FlightRadioEquipment.objects.using(db).update_or_create(
+            flight_plan_id=fp.pk,
             defaults={
                 "equipment_com_nav": getattr(fp, "equipment_com_nav", "") or "",
                 "equipment_sur": getattr(fp, "equipment_sur", "") or "",
             },
         )
-        FlightDepartureFiling.objects.update_or_create(
-            flight_plan=fp,
+        FlightDepartureFiling.objects.using(db).update_or_create(
+            flight_plan_id=fp.pk,
             defaults={
                 "departure_airport": dep_icao,
                 "departure_airport_name": getattr(fp, "departure_airport_name", "") or "",
@@ -87,8 +129,8 @@ def forwards(apps, schema_editor):
                 "actual_takeoff_time": getattr(fp, "actual_takeoff_time", None),
             },
         )
-        FlightFiledRoute.objects.update_or_create(
-            flight_plan=fp,
+        FlightFiledRoute.objects.using(db).update_or_create(
+            flight_plan_id=fp.pk,
             defaults={
                 "cruising_speed": getattr(fp, "cruising_speed", "") or "",
                 "cruising_level": getattr(fp, "cruising_level", "") or "",
@@ -99,8 +141,8 @@ def forwards(apps, schema_editor):
                 "navigation_method": getattr(fp, "navigation_method", "") or "",
             },
         )
-        FlightDestinationFiling.objects.update_or_create(
-            flight_plan=fp,
+        FlightDestinationFiling.objects.using(db).update_or_create(
+            flight_plan_id=fp.pk,
             defaults={
                 "destination_airport": dest_icao,
                 "destination_airport_name": getattr(fp, "destination_airport_name", "") or "",
@@ -111,8 +153,8 @@ def forwards(apps, schema_editor):
                 "total_eet": getattr(fp, "total_eet", "") or "",
             },
         )
-        FlightOtherInformation.objects.update_or_create(
-            flight_plan=fp,
+        FlightOtherInformation.objects.using(db).update_or_create(
+            flight_plan_id=fp.pk,
             defaults={
                 "special_handling": getattr(fp, "special_handling", "") or "",
                 "pbn": getattr(fp, "pbn", "") or "",
@@ -125,8 +167,8 @@ def forwards(apps, schema_editor):
                 "operator_remarks": getattr(fp, "operator_remarks", "") or "",
             },
         )
-        FlightSupplementaryInformation.objects.update_or_create(
-            flight_plan=fp,
+        FlightSupplementaryInformation.objects.using(db).update_or_create(
+            flight_plan_id=fp.pk,
             defaults={
                 "fuel_endurance": getattr(fp, "fuel_endurance", "") or "",
                 "persons_on_board": getattr(fp, "persons_on_board", None),
@@ -138,8 +180,8 @@ def forwards(apps, schema_editor):
                 "emergency_contact": getattr(fp, "emergency_contact", "") or "",
             },
         )
-        FlightCrewAssignment.objects.update_or_create(
-            flight_plan=fp,
+        FlightCrewAssignment.objects.using(db).update_or_create(
+            flight_plan_id=fp.pk,
             defaults={
                 "pilot_in_command": getattr(fp, "pilot_in_command", "") or "",
                 "first_officer": getattr(fp, "first_officer", "") or "",
@@ -148,8 +190,8 @@ def forwards(apps, schema_editor):
                 "crew_information": getattr(fp, "crew_information", {}) or {},
             },
         )
-        FlightFuel.objects.update_or_create(
-            flight_plan=fp,
+        FlightFuel.objects.using(db).update_or_create(
+            flight_plan_id=fp.pk,
             defaults={
                 "fuel_unit": getattr(fp, "fuel_unit", "KG") or "KG",
                 "taxi_fuel": getattr(fp, "taxi_fuel", None),
@@ -165,8 +207,8 @@ def forwards(apps, schema_editor):
                 "actual_landing_fuel": getattr(fp, "actual_landing_fuel", None),
             },
         )
-        FlightWeightBalance.objects.update_or_create(
-            flight_plan=fp,
+        FlightWeightBalance.objects.using(db).update_or_create(
+            flight_plan_id=fp.pk,
             defaults={
                 "weight_unit": getattr(fp, "weight_unit", "KG") or "KG",
                 "operating_empty_weight": getattr(fp, "operating_empty_weight", None),
@@ -183,8 +225,8 @@ def forwards(apps, schema_editor):
                 "baggage_weight": getattr(fp, "baggage_weight", None),
             },
         )
-        FlightPerformance.objects.update_or_create(
-            flight_plan=fp,
+        FlightPerformance.objects.using(db).update_or_create(
+            flight_plan_id=fp.pk,
             defaults={
                 "takeoff_runway": getattr(fp, "takeoff_runway", "") or "",
                 "landing_runway": getattr(fp, "landing_runway", "") or "",
@@ -200,19 +242,19 @@ def forwards(apps, schema_editor):
                 "landing_performance": getattr(fp, "landing_performance", {}) or {},
             },
         )
-        FlightWeather.objects.update_or_create(
-            flight_plan=fp,
+        FlightWeather.objects.using(db).update_or_create(
+            flight_plan_id=fp.pk,
             defaults={
                 "weather_information": getattr(fp, "weather_information", {}) or {},
                 "weather_briefing_time": getattr(fp, "weather_briefing_time", None),
             },
         )
-        FlightNOTAM.objects.update_or_create(
-            flight_plan=fp,
+        FlightNOTAM.objects.using(db).update_or_create(
+            flight_plan_id=fp.pk,
             defaults={"notam_information": getattr(fp, "notam_information", {}) or {}},
         )
-        FlightATC.objects.update_or_create(
-            flight_plan=fp,
+        FlightATC.objects.using(db).update_or_create(
+            flight_plan_id=fp.pk,
             defaults={
                 "atc_clearance_reference": getattr(fp, "atc_clearance_reference", "") or "",
                 "atc_clearance_status": getattr(fp, "atc_clearance_status", "") or "",
@@ -225,60 +267,73 @@ def forwards(apps, schema_editor):
         for attr, role in alternate_map:
             code = getattr(fp, attr, "") or ""
             if code:
-                FlightAlternate.objects.update_or_create(
-                    flight_plan=fp,
+                FlightAlternate.objects.using(db).update_or_create(
+                    flight_plan_id=fp.pk,
                     role=role,
                     defaults={"icao_code": code},
                 )
 
-        for item in getattr(fp, "flight_permits", []) or []:
-            if isinstance(item, dict):
-                FlightPermit.objects.create(
-                    flight_plan=fp,
-                    country=item.get("country", "") or "",
-                    permit_type=item.get("permit_type", "") or "",
-                    reference=item.get("reference", "") or "",
-                    metadata=item,
-                )
+        for item in _as_list(fp.flight_permits):
+            if not isinstance(item, dict):
+                unmigrated.setdefault("flight_permits", []).append(item)
+                continue
+            FlightPermit.objects.using(db).create(
+                flight_plan_id=fp.pk,
+                country=_text(item, "country", 3),
+                permit_type=_text(item, "permit_type", 50),
+                reference=_text(item, "reference", 100),
+                metadata=item,
+            )
 
-        for item in getattr(fp, "flight_documents", []) or []:
-            if isinstance(item, dict):
-                FlightDocument.objects.create(
-                    flight_plan=fp,
-                    document_type=item.get("document_type", "") or "",
-                    title=item.get("title", "") or "",
-                    url=item.get("url", "") or "",
-                    metadata=item,
-                )
+        for item in _as_list(fp.flight_documents):
+            if not isinstance(item, dict):
+                unmigrated.setdefault("flight_documents", []).append(item)
+                continue
+            FlightDocument.objects.using(db).create(
+                flight_plan_id=fp.pk,
+                document_type=_text(item, "document_type", 50),
+                title=_text(item, "title", 200),
+                url=_text(item, "url", 200),
+                metadata=item,
+            )
 
-        for item in getattr(fp, "approvals", []) or []:
-            if isinstance(item, dict):
-                FlightApproval.objects.create(
-                    flight_plan=fp,
-                    approval_type=item.get("approval_type", "") or "",
-                    status=item.get("status", "") or "",
-                    approved_by=item.get("approved_by", "") or "",
-                    approved_at=item.get("approved_at"),
-                    metadata=item,
-                )
+        for item in _as_list(fp.approvals):
+            if not isinstance(item, dict):
+                unmigrated.setdefault("approvals", []).append(item)
+                continue
+            FlightApproval.objects.using(db).create(
+                flight_plan_id=fp.pk,
+                approval_type=_text(item, "approval_type", 50),
+                status=_text(item, "status", 30),
+                approved_by=_text(item, "approved_by", 150),
+                approved_at=_datetime(item.get("approved_at")),
+                metadata=item,
+            )
 
-        for item in getattr(fp, "flight_events", []) or []:
-            if isinstance(item, dict) and item.get("occurred_at"):
-                FlightEvent.objects.create(
-                    flight_plan=fp,
-                    occurred_at=item["occurred_at"],
-                    event_type=item.get("event_type", "UNKNOWN"),
-                    payload=item,
-                )
+        for item in _as_list(fp.flight_events):
+            occurred_at = _datetime(item.get("occurred_at")) if isinstance(item, dict) else None
+            if occurred_at is None:  # required column, and a date must not be invented
+                unmigrated.setdefault("flight_events", []).append(item)
+                continue
+            FlightEvent.objects.using(db).create(
+                flight_plan_id=fp.pk,
+                occurred_at=occurred_at,
+                event_type=_text(item, "event_type", 50, default="UNKNOWN"),
+                payload=item,
+            )
 
-        FlightPlan.objects.filter(pk=fp.pk).update(
-            departure_airport=dep_icao,
-            destination_airport=dest_icao,
-        )
+        if unmigrated:
+            # 0004 drops the source columns, so keep what has no place in the new models.
+            info = fp.additional_information or {}
+            if not isinstance(info, dict):
+                info = {"previous_value": info}
+            FlightPlan.objects.using(db).filter(pk=fp.pk).update(
+                additional_information={**info, UNMIGRATED_KEY: unmigrated}
+            )
 
 
 def backwards(apps, schema_editor):
-    """Data migration is not reversible."""
+    """Nothing to undo: forwards() only copies, and the legacy columns still exist here."""
 
 
 class Migration(migrations.Migration):

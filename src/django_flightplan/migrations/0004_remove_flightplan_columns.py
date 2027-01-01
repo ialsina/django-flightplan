@@ -1,6 +1,17 @@
 # Generated migration — column removal step
 
 from django.db import migrations, models
+from django.db.migrations.exceptions import IrreversibleError
+
+
+def refuse_reverse_with_data(apps, schema_editor):
+    """Re-adding the dropped NOT NULL columns cannot restore their values."""
+    FlightPlan = apps.get_model("flightplan", "FlightPlan")
+    if FlightPlan.objects.using(schema_editor.connection.alias).exists():
+        raise IrreversibleError(
+            "Cannot reverse flightplan.0004 while flight plans exist: the legacy "
+            "columns would come back empty. Restore a backup taken before the upgrade."
+        )
 
 
 class Migration(migrations.Migration):
@@ -454,4 +465,6 @@ class Migration(migrations.Migration):
             model_name='flightplanrevision',
             constraint=models.UniqueConstraint(fields=('flight_plan', 'revision_number'), name='fp_revision_number_uniq'),
         ),
+        # Last, so that it runs first when reversing.
+        migrations.RunPython(migrations.RunPython.noop, refuse_reverse_with_data),
     ]

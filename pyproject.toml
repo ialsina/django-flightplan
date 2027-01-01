@@ -38,8 +38,8 @@ include = [
 ]
 
 [tool.pytest.ini_options]
-DJANGO_SETTINGS_MODULE = "example_project.settings"
-pythonpath = ["src", "src/example_project"]
+DJANGO_SETTINGS_MODULE = "tests.settings"
+pythonpath = [".", "src", "src/example_project"]
 testpaths = ["tests"]
 
 [tool.ruff]
