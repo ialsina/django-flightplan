@@ -5,7 +5,7 @@ import warnings
 
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
-from django.db import models
+from django.db import models, router, transaction
 from django.utils import timezone
 
 from django_flightplan.conf import get_setting
@@ -258,14 +258,15 @@ class FlightPlan(models.Model):
             return child
         return model_class(flight_plan=self)
 
-    def ensure_child_models(self) -> None:
+    def ensure_child_models(self, using: str | None = None) -> None:
         if not self.pk:
             return
+        using = using or router.db_for_write(type(self), instance=self)
         for model_class in get_one_to_one_model_classes():
             related_name = model_class._meta.get_field("flight_plan").remote_field.related_name
             child = self._get_child(related_name)
             if child is None:
-                model_class.objects.get_or_create(flight_plan=self)
+                model_class.objects.using(using).get_or_create(flight_plan=self)
 
     def sync_denormalized_airports(self) -> None:
         departure = self._get_child("departure_filing")
@@ -456,11 +457,23 @@ class FlightPlan(models.Model):
     _version_before_save: int | None = None
 
     def save(self, *args, **kwargs):
+        """Save the plan, its one-to-one children, and any revision in one transaction."""
+        # Django < 6.0 also accepts save(force_insert, force_update, using, update_fields).
+        using = kwargs.get("using") or (args[2] if len(args) > 2 else None)
+        using = using or router.db_for_write(type(self), instance=self)
+        with transaction.atomic(using=using):
+            self._save_with_children(using, *args, **kwargs)
+
+    def _save_with_children(self, db: str, /, *args, **kwargs) -> None:
         if not self.pk and not self.id:
             self.id = uuid.uuid4()
 
         self._version_before_save = (
-            type(self).objects.filter(pk=self.pk).values_list("version", flat=True).first()
+            type(self)
+            .objects.using(db)
+            .filter(pk=self.pk)
+            .values_list("version", flat=True)
+            .first()
             if self.pk
             else None
         )
@@ -482,22 +495,22 @@ class FlightPlan(models.Model):
 
         super().save(*args, **kwargs)
 
-        self._save_children()
+        self._save_children(db)
         if get_setting("FLIGHTPLAN_AUTO_CREATE_CHILDREN"):
-            self.ensure_child_models()
+            self.ensure_child_models(db)
 
         if get_setting("FLIGHTPLAN_RECORD_REVISIONS") and self._version_before_save is not None:
             if self.version > self._version_before_save:
                 from django_flightplan.models.operational.revision import FlightPlanRevision
 
-                FlightPlanRevision.objects.create(
+                FlightPlanRevision.objects.using(db).create(
                     flight_plan=self,
                     revision_number=self.version,
                     created_by=self.updated_by,
                     snapshot=self.build_snapshot(),
                 )
 
-    def _save_children(self) -> None:
+    def _save_children(self, using: str) -> None:
         if not self.pk:
             return
         for model_class in get_one_to_one_model_classes():
@@ -507,7 +520,7 @@ class FlightPlan(models.Model):
                 continue
             if child.flight_plan_id != self.pk:
                 child.flight_plan = self
-            child.save()
+            child.save(using=using)
 
     # ========================================================
     # STRING REPRESENTATION

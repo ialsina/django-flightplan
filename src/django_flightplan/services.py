@@ -3,6 +3,7 @@ from __future__ import annotations
 import warnings
 
 from django.core.exceptions import ValidationError
+from django.db import router, transaction
 
 from django_flightplan.models import FlightPlan
 from django_flightplan.models.operational.children import FlightAlternate
@@ -119,18 +120,19 @@ def create_draft(**kwargs) -> FlightPlan:
         child = model(flight_plan=flight_plan, **data)
         setattr(flight_plan, related_name, child)
 
-    flight_plan.save()
-
-    if alternates:
-        for key, value in alternates.items():
-            if not value:
-                continue
-            FlightAlternate.objects.update_or_create(
-                flight_plan=flight_plan,
-                role=_ALTERNATE_KWARGS[key],
-                defaults={"icao_code": value},
-            )
+    with transaction.atomic(using=router.db_for_write(FlightPlan)):
         flight_plan.save()
+
+        if alternates:
+            for key, value in alternates.items():
+                if not value:
+                    continue
+                FlightAlternate.objects.update_or_create(
+                    flight_plan=flight_plan,
+                    role=_ALTERNATE_KWARGS[key],
+                    defaults={"icao_code": value},
+                )
+            flight_plan.save()
 
     return flight_plan
 
