@@ -40,12 +40,10 @@ def test_ready_requires_equipment(draft_kwargs):
 
 
 @pytest.mark.django_db
-def test_departure_destination_must_differ(draft_kwargs):
+def test_same_departure_and_destination_airport_allowed(draft_kwargs):
     flight = create_draft(**draft_kwargs)
     flight.destination_filing.destination_airport = "EDDF"
-    with pytest.raises(ValidationError) as exc:
-        flight.save()
-    assert "destination_airport" in exc.value.error_dict
+    flight.save()
 
 
 @pytest.mark.django_db

@@ -383,7 +383,7 @@ class FlightPlan(models.Model):
             _model("FlightDepartureFiling"),
             "departure_filing",
         )
-        destination = self._get_or_build_child(
+        self._get_or_build_child(
             _model("FlightDestinationFiling"),
             "destination_filing",
         )
@@ -402,11 +402,6 @@ class FlightPlan(models.Model):
                         errors[flat_key or f"{related_name}__{field_name}"] = (
                             "This field is required before filing."
                         )
-
-        dep_apt = getattr(departure, "departure_airport", "") or ""
-        dest_apt = getattr(destination, "destination_airport", "") or ""
-        if dep_apt and dest_apt and dep_apt == dest_apt:
-            errors["destination_airport"] = "Departure and destination airports must be different."
 
         eobt = getattr(departure, "eobt", None)
         if self.estimated_arrival_time and eobt:
